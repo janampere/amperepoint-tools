@@ -1428,6 +1428,26 @@ let runCodeErr = null;
 const QR_SECONDS = 30;   // ile ekran z kodem QR czeka, zanim wroci do startu
 let qrCanvas = null;
 
+// Klucz stoiska: do rankingu targowego trafiaja tylko przejazdy z komputera
+// na stoisku. Obsluga otwiera raz gra.amperepoint.com/?stoisko=KLUCZ - klucz
+// laduje w pamieci przegladarki i od razu znika z paska adresu, zeby nikt go
+// nie podejrzal. Bez klucza gra dziala normalnie, wynik zostaje lokalnie.
+const KIOSK_LS = 'ampere_rush_kiosk_key';
+let kioskKey = '';
+(function initKioskKey() {
+  try {
+    const u = new URL(location.href);
+    const k = u.searchParams.get('stoisko');
+    if (k !== null) {
+      if (k === '' || k === 'wyloguj') localStorage.removeItem(KIOSK_LS);
+      else localStorage.setItem(KIOSK_LS, k);
+      u.searchParams.delete('stoisko');
+      history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+    }
+    kioskKey = localStorage.getItem(KIOSK_LS) || '';
+  } catch (e) { kioskKey = ''; }
+})();
+
 async function fetchBoard() {
   // Kiosk stoi wlaczony caly dzien, wiec odpytywanie co 12 s zjadalo ponad
   // 7000 zapytan na dobe - wiecej, niz daje darmowy plan bazy. Minuta w
@@ -1537,7 +1557,7 @@ async function postRun() {
     const r = await fetch('/api/run', {
       method: 'POST',
       signal: ctl.signal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Stoisko': kioskKey },
       body: JSON.stringify({
         score: Math.floor(player.score),   // czas przejazdu w ms
         laps: RACE.laps,
@@ -1561,6 +1581,7 @@ async function requestRunCode() {
   runCode = null;
   runCodeErr = null;
   qrCanvas = null;
+  if (!kioskKey) { runCodeErr = 'online'; return; }   // gra poza stoiskiem
   // Trzy proby: siec mogla siasc na chwile akurat na mecie.
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -2678,7 +2699,10 @@ function renderGameOver() {
     text(sb.txt, W / 2, by + bh * 0.66,
          { size: u * 3, color: PAPER, align: 'center', spacing: 3, weight: 700 });
     logo(W / 2, H * 0.85, u * 3.6, 'center');
-    if (runCodeErr) {
+    if (runCodeErr === 'online') {
+      text('Wynik zapisany na tym urządzeniu. Ranking z nagrodami - na stoisku D12.', W / 2, H * 0.90,
+           { size: u * 1.5, color: MUTED, align: 'center' });
+    } else if (runCodeErr) {
       // Po ludzku dla gracza, a szczegol techniczny drobnym drukiem dla obslugi.
       text('Słaby internet - wynik nie trafił do rankingu. Podejdź do obsługi stoiska.', W / 2, H * 0.895,
            { size: u * 1.9, color: '#D93025', align: 'center', weight: 700 });
