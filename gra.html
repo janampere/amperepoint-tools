@@ -1473,16 +1473,65 @@ function wouldBeRank(score) {
   return rows.filter((r) => r.score < score).length + 1;
 }
 
-async function requestRunCode() {
-  runCode = null;
-  runCodeErr = null;
-  qrCanvas = null;
+// --- Internet na stoisku. Wynik trafia do rankingu tylko przez serwer, wiec
+// bez sieci nie wpuszczamy do wyscigu - inaczej gracz jedzie 2 minuty i na
+// koncu dowiaduje sie, ze nic sie nie zapisalo (01.12, targowe wifi).
+let netOk = true;
+let netCheckAt = -1e9;
+let netChecking = false;
+let startPending = false;
+
+async function checkNet(timeoutMs) {
+  if (netChecking) return netOk;
+  netChecking = true;
+  let ok = false;
   try {
-    // Na targowym wifi cztery sekundy bywaly za krotkie, zwlaszcza gdy
-    // funkcja budzila sie na zimno - gra uznawala to za awarie i zjezdzala
-    // na inicjaly, choc wszystko dzialalo.
+    if (navigator.onLine === false) throw new Error('offline');
     const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 9000);
+    const t = setTimeout(() => ctl.abort(), timeoutMs || 5000);
+    // Maly plik statyczny prosto z Vercela - nie dotyka bazy, wiec nie zjada limitu.
+    const r = await fetch('/w.html?ping=' + Date.now(), { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+    clearTimeout(t);
+    ok = r.ok;
+  } catch (e) {
+    ok = false;
+  }
+  netOk = ok;
+  netCheckAt = performance.now();
+  netChecking = false;
+  return ok;
+}
+
+// Co 15 s na ekranach miedzy wyscigami; bez sieci czesciej, zeby szybko wrocic.
+function pollNet() {
+  const every = netOk ? 15000 : 4000;
+  if (performance.now() - netCheckAt > every) checkNet(5000);
+}
+
+function requestStart() {
+  if (startPending) return;
+  if (!netOk && netChecking) return;
+  startPending = true;
+  const from = state;
+  checkNet(5000).then((ok) => {
+    startPending = false;
+    if (ok && state === from) startRun();
+  });
+}
+
+// Napis i kolor przycisku startu zalezne od sieci.
+function startButton(label) {
+  if (startPending) return { txt: 'ŁĄCZĘ...', bg: INK };
+  if (!netOk) return { txt: 'BRAK INTERNETU', bg: '#9AA0A6' };
+  return { txt: label, bg: Math.floor(performance.now() / 600) % 2 === 0 ? BRAND : INK };
+}
+
+async function postRun() {
+  // Na targowym wifi cztery sekundy bywaly za krotkie, zwlaszcza gdy
+  // funkcja budzila sie na zimno.
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 12000);
+  try {
     const r = await fetch('/api/run', {
       method: 'POST',
       signal: ctl.signal,
@@ -1495,16 +1544,41 @@ async function requestRunCode() {
         level: player.level
       })
     });
+    if (!r.ok) {
+      const err = new Error('http_' + r.status);
+      err.fatal = r.status >= 400 && r.status < 500;   // zly wynik - ponowienie nic nie da
+      throw err;
+    }
+    return await r.json();
+  } finally {
     clearTimeout(t);
-    if (!r.ok) throw new Error('http_' + r.status);
-    const data = await r.json();
-    if (!data.code) throw new Error('no_code');
-    runCode = data.code;
-    qrCanvas = makeQR(location.origin + '/w.html?c=' + data.code);
-    if (!qrCanvas) throw new Error('qr_failed');
-    remoteBoardAt = -1e9;   // wymus odswiezenie tablicy zaraz po zapisie
-  } catch (e) {
-    runCodeErr = String(e.message || e);
+  }
+}
+
+async function requestRunCode() {
+  runCode = null;
+  runCodeErr = null;
+  qrCanvas = null;
+  // Trzy proby: siec mogla siasc na chwile akurat na mecie.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const data = await postRun();
+      if (!data.code) throw new Error('no_code');
+      runCode = data.code;
+      qrCanvas = makeQR(location.origin + '/w.html?c=' + data.code);
+      if (!qrCanvas) throw new Error('qr_failed');
+      netOk = true;
+      remoteBoardAt = -1e9;   // wymus odswiezenie tablicy zaraz po zapisie
+      return;
+    } catch (e) {
+      runCode = null;
+      if (e.fatal || attempt === 3) {
+        runCodeErr = String((e && e.message) || e);
+        if (!e.fatal) netOk = false;
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 1500));
+    }
   }
 }
 
@@ -2212,7 +2286,7 @@ function renderHUD() {
 
   // ostrzezenie o baterii
   if (player.battery < 20 && Math.floor(performance.now() / 350) % 2 === 0) {
-    const msg = 'NISKA BATERIA — ŁAP ŁADOWARKI';
+    const msg = 'NISKA BATERIA - ŁAP ŁADOWARKI';
     setFont(u * 2.8, 700);
     const tw = ctx.measureText(msg).width + u * 5;
     ctx.fillStyle = '#D93025';
@@ -2232,11 +2306,11 @@ function padGlyph(x, y, r, label) {
 function renderControlsHint(cx, cy, u) {
   const items = IS_TOUCH ? [
     { g: '◀', t: 'DOTKNIJ LEWEJ STRONY' },
-    { g: '▮', t: 'ŚRODEK — HAMULEC' },
+    { g: '▮', t: 'ŚRODEK - HAMULEC' },
     { g: '▶', t: 'DOTKNIJ PRAWEJ STRONY' }
   ] : [
-    { g: '↔', t: 'LEWY DRĄŻEK — SKRĘT' },
-    { g: 'RT', t: 'GAZ  ·  LT — HAMULEC' },
+    { g: '↔', t: 'LEWY DRĄŻEK - SKRĘT' },
+    { g: 'RT', t: 'GAZ  ·  LT - HAMULEC' },
     { g: 'A', t: 'START / POTWIERDŹ' }
   ];
   // Odstep liczony z szerokosci najdluzszego podpisu, bo przy waskim oknie
@@ -2482,21 +2556,21 @@ function renderAttract() {
        W / 2, H * 0.80, { size: u * 1.9, color: MUTED, align: 'center' });
 
   // wezwanie do startu: pelny prostokat w kolorze marki
-  const blink = Math.floor(t / 600) % 2 === 0;
+  const sb = startButton(IS_TOUCH ? 'DOTKNIJ EKRANU' : 'WCIŚNIJ START');
   const bw = u * 46, bh = u * 8.4, bx = W / 2 - bw / 2, by = H * 0.855;
-  ctx.fillStyle = blink ? BRAND : INK;
+  ctx.fillStyle = sb.bg;
   ctx.fillRect(bx, by, bw, bh);
-  text(IS_TOUCH ? 'DOTKNIJ EKRANU' : 'WCIŚNIJ START', W / 2, by + bh * 0.66,
+  text(sb.txt, W / 2, by + bh * 0.66,
        { size: u * 3.6, color: PAPER, align: 'center', spacing: 3, weight: 700 });
 
   const padTxt = Input.pad ? 'PAD: ' + Input.padName
-               : IS_TOUCH ? 'GAZ JEDZIE SAM — TY TYLKO SKRĘCASZ'
+               : IS_TOUCH ? 'GAZ JEDZIE SAM - TY TYLKO SKRĘCASZ'
                : 'PODŁĄCZ PAD I WCIŚNIJ DOWOLNY PRZYCISK';
   text(padTxt, W / 2, H * 0.965, { size: u * 1.5, color: Input.pad ? BLUE : MUTED, align: 'center', spacing: 1.5 });
 
   // Sygnal dla obslugi stoiska, ze tablica zjechala na tryb lokalny.
   if (!remoteBoard) {
-    text('TRYB OFFLINE — WYNIKI TYLKO NA TYM EKRANIE', u * 2, H * 0.965,
+    text('TRYB OFFLINE - WYNIKI TYLKO NA TYM EKRANIE', u * 2, H * 0.965,
          { size: u * 1.3, color: '#C9CED8', spacing: 1.5 });
   }
 }
@@ -2561,7 +2635,7 @@ function renderGameOver() {
   });
 
   if (state === 'initials') {
-    text('REKORD — WPISZ INICJAŁY', W / 2, H * 0.71,
+    text('REKORD - WPISZ INICJAŁY', W / 2, H * 0.71,
          { size: u * 2.6, color: INK, align: 'center', spacing: 3, weight: 700 });
     const gap = u * 8;
     initials.forEach((ch, i) => {
@@ -2595,16 +2669,18 @@ function renderGameOver() {
            { size: u * 1.7, color: MUTED, align: 'center', spacing: 2 });
     }
   } else {
-    const bw = u * 42, bh = u * 7.6, bx = W / 2 - bw / 2, by = H * 0.70;
-    ctx.fillStyle = Math.floor(performance.now() / 600) % 2 === 0 ? BRAND : INK;
+    const sb = startButton(IS_TOUCH ? 'DOTKNIJ - JESZCZE RAZ' : 'START - JESZCZE RAZ');
+    const bw = u * 46, bh = u * 7.6, bx = W / 2 - bw / 2, by = H * 0.70;
+    ctx.fillStyle = sb.bg;
     ctx.fillRect(bx, by, bw, bh);
-    text(IS_TOUCH ? 'DOTKNIJ — JESZCZE RAZ' : 'START — JESZCZE RAZ', W / 2, by + bh * 0.66,
+    text(sb.txt, W / 2, by + bh * 0.66,
          { size: u * 3, color: PAPER, align: 'center', spacing: 3, weight: 700 });
     logo(W / 2, H * 0.85, u * 3.6, 'center');
     if (runCodeErr) {
-      // Obsluga stoiska ma widziec, czemu nie ma kodu QR, zamiast zgadywac.
-      text('kod QR niedostępny: ' + runCodeErr, W / 2, H * 0.90,
-           { size: u * 1.5, color: '#D93025', align: 'center' });
+      // Po ludzku dla gracza, a szczegol techniczny drobnym drukiem dla obslugi.
+      text('Słaby internet - wynik nie trafił do rankingu. Podejdź do obsługi stoiska.', W / 2, H * 0.895,
+           { size: u * 1.9, color: '#D93025', align: 'center', weight: 700 });
+      text(runCodeErr, W / 2, H * 0.985, { size: u * 1.1, color: MUTED, align: 'center' });
     }
     text('ZAPRASZAMY NA STOISKO  ·  amperepoint.com', W / 2, H * 0.94,
          { size: u * 1.7, color: MUTED, align: 'center', spacing: 2 });
@@ -2957,8 +3033,11 @@ function renderQR() {
   const qs = Math.min(H * 0.34, W * 0.26);
   const qx = rx - qs / 2, qy = H * 0.30;
 
-  text('ZESKANUJ TELEFONEM', rx, H * 0.255,
+  // Bez skanu wynik nie wchodzi do rankingu - ludzie tego nie wiedzieli (01.12).
+  text('ZESKANUJ, ŻEBY WEJŚĆ', rx, H * 0.205,
        { size: u * 2.4, color: INK, align: 'center', spacing: 3, weight: 700 });
+  text('DO RANKINGU', rx, H * 0.255,
+       { size: u * 2.4, color: BRAND, align: 'center', spacing: 3, weight: 700 });
 
   if (state === 'qr' && qrCanvas) {
     ctx.fillStyle = PAPER;
@@ -2990,10 +3069,11 @@ function renderQR() {
 
   // stopka
   const left = Math.max(0, Math.ceil(75 - stateT));
-  const bw = u * 40, bh = u * 7, bx = W / 2 - bw / 2, by = H * 0.855;
-  ctx.fillStyle = Math.floor(performance.now() / 600) % 2 === 0 ? BRAND : INK;
+  const sb = startButton('START - JESZCZE RAZ');
+  const bw = u * 46, bh = u * 7, bx = W / 2 - bw / 2, by = H * 0.855;
+  ctx.fillStyle = sb.bg;
   ctx.fillRect(bx, by, bw, bh);
-  text('START — JESZCZE RAZ', W / 2, by + bh * 0.66,
+  text(sb.txt, W / 2, by + bh * 0.66,
        { size: u * 2.8, color: PAPER, align: 'center', spacing: 3, weight: 700 });
   text('kod działa przez dobę · powrót do ekranu startowego za ' + left + ' s',
        W / 2, H * 0.965, { size: u * 1.6, color: MUTED, align: 'center' });
@@ -3039,21 +3119,24 @@ function tick(dt) {
     case 'attract':
       updateAttractDemo(dt);
       fetchBoard();
-      if (Input.pressed('start') && !isPortrait()) startRun();
+      pollNet();
+      if (Input.pressed('start') && !isPortrait()) requestStart();
       break;
 
     case 'saving':
       updateAttractDemo(dt * 0.35);
+      // 3 proby po maks. 12 s + przerwy - awaryjny limit troche dluzszy
       if (runCode) { state = 'qr'; stateT = 0; Sfx.ui(); }
-      else if (runCodeErr || stateT > 11) fallbackToLocal();
+      else if (runCodeErr || stateT > 45) fallbackToLocal();
       break;
 
     case 'qr':
       updateAttractDemo(dt * 0.35);
       fetchBoard();   // zeby pokazac, ktore miejsce dalby ten wynik
+      pollNet();
       // Kod zyje dobe, wiec nie trzymamy przy nim kolejki - 75 s wystarczy,
       // zeby wyciagnac telefon i zeskanowac.
-      if (Input.pressed('start') && stateT > 1.2) startRun();
+      if (Input.pressed('start') && stateT > 1.2) requestStart();
       if (stateT > 75) { state = 'attract'; stateT = 0; player.speed = maxSpeed * 0.4; }
       break;
 
@@ -3097,7 +3180,8 @@ function tick(dt) {
 
     case 'gameover':
       updateAttractDemo(dt * 0.35);
-      if (Input.pressed('start') && stateT > 0.8) startRun();
+      pollNet();
+      if (Input.pressed('start') && stateT > 0.8) requestStart();
       if (stateT > 25 || (Input.idleMs() > 20000 && stateT > 6)) {
         state = 'attract'; stateT = 0;
         player.speed = maxSpeed * 0.4;
