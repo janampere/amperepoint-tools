@@ -1437,7 +1437,8 @@ async function fetchBoard() {
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetch('/api/board?limit=10', { signal: ctl.signal });
+    // Cala tablica, nie top 10 - z niej liczymy miejsce gracza na ekranie z QR.
+    const r = await fetch('/api/board?limit=200', { signal: ctl.signal });
     clearTimeout(t);
     if (!r.ok) throw new Error('http');
     const data = await r.json();

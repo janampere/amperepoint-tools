@@ -10,13 +10,15 @@ async function handler(req, res) {
   const edition = String((req.query && req.query.edition) || '');
   if (edition && !EDITIONS[edition]) return json(res, 400, { error: 'unknown_edition' });
   const key = edition ? EDITIONS[edition] : BOARD_KEY;
-  const limit = Math.max(1, Math.min(20, parseInt(req.query && req.query.limit, 10) || 10));
+  // Do 200, bo gra liczy z tej listy "twoj czas to N. miejsce" - przy
+  // limicie 10 kazdy slabszy wynik dostawal 11. miejsce (03.12).
+  const limit = Math.max(1, Math.min(200, parseInt(req.query && req.query.limit, 10) || 10));
   try {
     // Jedna osoba moze wygrac tylko jedna nagrode, wiec na tablicy zostaje
     // jej najlepszy przejazd. Odsiewamy przy odczycie, a nie przy zapisie -
     // dzieki temu porzadkuje to takze duplikaty juz zapisane w bazie.
-    // Pobieramy z zapasem, bo czesc wierszy wypadnie.
-    const rows = await topBoard(Math.min(80, limit * 8), key, Boolean(edition));
+    // Pobieramy z zapasem, bo czesc wierszy wypadnie (to nadal jedno zapytanie do bazy).
+    const rows = await topBoard(Math.min(2000, limit * 8), key, Boolean(edition));
     const better = edition ? (a, b) => a > b : (a, b) => a < b;
     const best = new Map();
     for (const r of rows) {
