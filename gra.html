@@ -1425,6 +1425,7 @@ let remoteBoard = null;
 let remoteBoardAt = -1e9;   // nie blokuj pierwszego pobrania tuz po starcie
 let runCode = null;
 let runCodeErr = null;
+const QR_SECONDS = 30;   // ile ekran z kodem QR czeka, zanim wroci do startu
 let qrCanvas = null;
 
 async function fetchBoard() {
@@ -3068,7 +3069,7 @@ function renderQR() {
   }
 
   // stopka
-  const left = Math.max(0, Math.ceil(75 - stateT));
+  const left = Math.max(0, Math.ceil(QR_SECONDS - stateT));
   const sb = startButton('START - JESZCZE RAZ');
   const bw = u * 46, bh = u * 7, bx = W / 2 - bw / 2, by = H * 0.855;
   ctx.fillStyle = sb.bg;
@@ -3134,10 +3135,10 @@ function tick(dt) {
       updateAttractDemo(dt * 0.35);
       fetchBoard();   // zeby pokazac, ktore miejsce dalby ten wynik
       pollNet();
-      // Kod zyje dobe, wiec nie trzymamy przy nim kolejki - 75 s wystarczy,
-      // zeby wyciagnac telefon i zeskanowac.
+      // Kod zyje dobe, wiec nie trzymamy przy nim kolejki - 30 s wystarczy,
+      // zeby wyciagnac telefon i zeskanowac (03.12: krocej, kolejka na stoisku).
       if (Input.pressed('start') && stateT > 1.2) requestStart();
-      if (stateT > 75) { state = 'attract'; stateT = 0; player.speed = maxSpeed * 0.4; }
+      if (stateT > QR_SECONDS) { state = 'attract'; stateT = 0; player.speed = maxSpeed * 0.4; }
       break;
 
     case 'countdown':
