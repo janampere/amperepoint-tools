@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://planer.amperepoint.com/sitemap.xml

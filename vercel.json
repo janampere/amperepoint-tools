@@ -5,6 +5,17 @@
       "has": [{ "type": "host", "value": "gra.amperepoint.com" }],
       "destination": "/gra.html",
       "permanent": false
+    },
+    {
+      "source": "/laduj-i-jedz.html",
+      "has": [{ "type": "host", "value": "planer.amperepoint.com" }],
+      "destination": "/",
+      "permanent": true
     }
+  ],
+  "rewrites": [
+    { "source": "/", "has": [{ "type": "host", "value": "planer.amperepoint.com" }], "destination": "/laduj-i-jedz.html" },
+    { "source": "/robots.txt", "has": [{ "type": "host", "value": "planer.amperepoint.com" }], "destination": "/planer-robots.txt" },
+    { "source": "/sitemap.xml", "has": [{ "type": "host", "value": "planer.amperepoint.com" }], "destination": "/planer-sitemap.xml" }
   ]
 }
