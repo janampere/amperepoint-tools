@@ -171,7 +171,7 @@ async function plan(a,b){const key=a+'|'+b;if(RC.has(key))return RC.get(key);
  const res={km:Math.round(r.distance/1000),min:Math.round(r.duration/60),g:z,s};RC.set(key,res);return res}
 async function go(){const me=++run;st.sel=null;rt=null;cur=[];$('from').value=st.from;$('to').value=st.to;$('list').innerHTML='';$('map').innerHTML='';$('head').textContent='Liczę trasę';$('sum').textContent='Sprawdzam, ile nadłożysz na każdym postoju.';
  try{const a=await where(st.from),b=await where(st.to);if(D(a,b)<2000){$('head').textContent='Wybierz dwa różne miejsca';$('sum').textContent='';return}
-  const r=await plan(a,b);if(me!==run)return;rt=r;try{history.replaceState(null,'','?z='+encodeURIComponent(st.from)+'&do='+encodeURIComponent(st.to))}catch{}render()}
+  const r=await plan(a,b);if(me!==run)return;rt=r;try{const u=new URLSearchParams(location.search);u.set('z',st.from);u.set('do',st.to);history.replaceState(null,'','?'+u)}catch{}render()}
  catch(e){if(me!==run)return;const m=String(e.message);if(m.startsWith('brak:')){$('head').textContent='Nie znam miejsca: '+m.slice(5);$('sum').textContent='Popraw nazwę albo wybierz podpowiedź z listy.'}else if(m==='adres'){$('head').textContent='Wyszukiwarka adresów nie odpowiada';$('sum').textContent='Wpisz samą miejscowość, to działa zawsze.'}else{$('head').textContent='Nie udało się policzyć trasy';$('sum').textContent='Serwer map nie odpowiada. Spróbuj ponownie za chwilę.'}}}
 const start=d=>{try{const s=d?.st||JSON.parse(localStorage.getItem('lij3')||'null');if(s)st={...st,...s}}catch{}
  const q=new URLSearchParams(location.search);if(q.get('z'))st.from=q.get('z');if(q.get('do'))st.to=q.get('do');render();go()};
